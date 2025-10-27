@@ -6,7 +6,7 @@
 
 import bmesh
 import bpy
-from bpy.props import EnumProperty, FloatProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty
 from bpy.types import Operator, Panel, Scene
 from bpy.utils import register_class, unregister_class
 from mathutils import Vector
@@ -15,7 +15,7 @@ bl_info = {
     "name": "1D Tubesolver",
     "description": "Automatically retop tube-like objects by curves",
     "author": "Nikita Akimov, Paul Kotelevets",
-    "version": (1, 0, 0),
+    "version": (1, 0, 1),
     "blender": (2, 79, 0),
     "location": "View3D > Tool panel > 1D > Tubesolver",
     "doc_url": "https://github.com/Korchy/1d_tubesolver",
@@ -29,7 +29,7 @@ bl_info = {
 class Tubesolver:
 
     @classmethod
-    def solve(cls, context, simplify_threshold=0.2, simplify_mode='POLY'):
+    def solve(cls, context, simplify_threshold=0.2, simplify_mode='POLY', negative_guideline=False):
         # try to solve (retop) tube-like object
         # current mode
         mode = context.active_object.mode
@@ -62,6 +62,21 @@ class Tubesolver:
             # get guideline vertices
             guideline_vertices = [_vertex for _vertex in selected_vertices if
                                   len([_edge for _edge in _vertex.link_edges if _edge.select]) > 0]
+            if negative_guideline:
+                # shift guideline vertices by their normals on radius
+                for _vertex in guideline_vertices:
+                    _vertex.co += circle_radius * _vertex.normal.normalized()
+                # copy guideline vertices and edges to another object
+                selected_edges = [_edge for _edge in bm.edges if _edge.select]
+                negative_guideline_geom = cls._copy_geometry_to_separate_mesh(
+                    context=context,
+                    obj_world_matrix=obj_world_matrix,
+                    edges=selected_edges,
+                    name='negative_guideline'
+                )
+                # return vertices co's back
+                for _vertex in guideline_vertices:
+                    _vertex.co -= circle_radius * _vertex.normal.normalized()
             # shift guideline vertices by their normals on -radius
             for _vertex in guideline_vertices:
                 _vertex.co += -circle_radius * _vertex.normal.normalized()
@@ -70,7 +85,8 @@ class Tubesolver:
             new_guideline = cls._copy_geometry_to_separate_mesh(
                 context=context,
                 obj_world_matrix=obj_world_matrix,
-                edges=selected_edges
+                edges=selected_edges,
+                name='guideline'
             )
             # switch new object
             context.active_object.select = False
@@ -101,7 +117,7 @@ class Tubesolver:
         # bpy.ops.object.mode_set(mode=mode)
 
     @staticmethod
-    def _copy_geometry_to_separate_mesh(context, obj_world_matrix, edges):
+    def _copy_geometry_to_separate_mesh(context, obj_world_matrix, edges, name):
         # copy geometry to separate mesh by edges
         # get vertices coordinates
         vertices = list(set(_vert for _edge in edges for _vert in _edge.verts))
@@ -114,10 +130,10 @@ class Tubesolver:
         for edge in edges:
             edges_idx.append([vmap[_vert.index] for _vert in edge.verts])
         # create new mesh data
-        me = bpy.data.meshes.new(name='new_guideline')
+        me = bpy.data.meshes.new(name=name)
         me.from_pydata(coordinates, edges_idx, [])
         # add new mesh to new scene object
-        obj = bpy.data.objects.new('new_guideline', me)
+        obj = bpy.data.objects.new(name, me)
         context.scene.objects.link(obj)
         return obj
 
@@ -155,6 +171,7 @@ class Tubesolver:
         )
         op.simplify_threshold = context.scene.tubesolver_prop_simplify_threshold
         op.simplify_mode = context.scene.tubesolver_prop_simplify_mode
+        op.negative_guideline = context.scene.tubesolver_prop_negative_guideline
         box.prop(
             data=context.scene,
             property='tubesolver_prop_simplify_threshold'
@@ -162,6 +179,10 @@ class Tubesolver:
         box.prop(
             data=context.scene,
             property='tubesolver_prop_simplify_mode'
+        )
+        box.prop(
+            data=context.scene,
+            property='tubesolver_prop_negative_guideline'
         )
 
 
@@ -177,7 +198,6 @@ class Tubesolver_OT_solve(Operator):
         default=0.2,
         min=0
     )
-
     simplify_mode = EnumProperty(
         name='Simplify Mode',
         items=[
@@ -187,12 +207,17 @@ class Tubesolver_OT_solve(Operator):
         ],
         default='POLY'
     )
+    negative_guideline = BoolProperty(
+        name='Negative Guideline',
+        default=False
+    )
 
     def execute(self, context):
         Tubesolver.solve(
             context=context,
             simplify_threshold=self.simplify_threshold,
-            simplify_mode=self.simplify_mode
+            simplify_mode=self.simplify_mode,
+            negative_guideline=self.negative_guideline
         )
         return {'FINISHED'}
 
@@ -232,11 +257,16 @@ def register(ui=True):
         ],
         default='POLY'
     )
+    Scene.tubesolver_prop_negative_guideline = BoolProperty(
+        name='Negative Guideline',
+        default=False
+    )
 
 def unregister(ui=True):
     if ui:
         unregister_class(Tubesolver_PT_panel)
     unregister_class(Tubesolver_OT_solve)
+    del Scene.tubesolver_prop_negative_guideline
     del Scene.tubesolver_prop_simplify_threshold
 
 

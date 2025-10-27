@@ -8,7 +8,7 @@ Automatically retop tube-like objects by curves.
 
 Current version
 -
-1.0.0.
+1.0.1.
 
 Blender version
 -
@@ -16,6 +16,9 @@ Blender version
 
 Version history
 -
+
+1.0.1
+- "Negative Guideline" option added
 
 1.0.0
 - First release
